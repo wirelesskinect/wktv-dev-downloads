@@ -13,9 +13,7 @@ jobs:
       - name: Retrieve and verify APK
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error --max-time 120 https://tmpfiles.org/dl/wNAcxNH4YzFZ/wktv-dev.apk -o wktv-dev.apk
-          file wktv-dev.apk
-          python -c "from pathlib import Path; b=Path('wktv-dev.apk').read_bytes(); print(b[:12000].decode('utf-8', errors='replace') if not b.startswith(b'PK') else 'APK ZIP header present')"
+          curl --fail --silent --show-error --max-time 120 https://tmpfiles.org/wNAcxNH4YzFZ/wktv-dev.apk -o wktv-dev.apk
           echo "9fe1518a327012873d13be60e0e533d8924a5b458518c755b62c8527a185cdbc  wktv-dev.apk" | sha256sum -c -
           unzip -t wktv-dev.apk > /dev/null
       - name: Publish development APK
