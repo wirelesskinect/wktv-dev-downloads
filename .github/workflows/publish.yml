@@ -1,0 +1,28 @@
+name: Publish verified WKTV Dev APK
+on:
+  push:
+    paths: [".github/workflows/publish.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Retrieve and verify APK
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 120 https://tmpfiles.org/dl/wNAcxNH4YzFZ/wktv-dev.apk -o wktv-dev.apk
+          echo "9fe1518a327012873d13be60e0e533d8924a5b458518c755b62c8527a185cdbc  wktv-dev.apk" | sha256sum -c -
+          unzip -t wktv-dev.apk > /dev/null
+      - name: Publish development APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create dev-20261227 wktv-dev.apk --repo wirelesskinect/wktv-dev-downloads --prerelease --title "WKTV Dev - December 27, 2026" --notes "Development test build. Package: live.wktv.player.debug. Sign in with your own authorized account. Unit tests, lint and APK compilation passed. Physical-device playback validation remains pending."
+      - name: Verify public APK
+        run: |
+          curl --fail --location --silent --show-error --max-time 120 https://github.com/wirelesskinect/wktv-dev-downloads/releases/download/dev-20261227/wktv-dev.apk -o published.apk
+          cmp wktv-dev.apk published.apk
+          echo PUBLIC_APK_VERIFIED
