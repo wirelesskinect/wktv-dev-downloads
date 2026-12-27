@@ -11,13 +11,28 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Retrieve and verify APK
+        shell: python
         run: |
-          set -euo pipefail
-          curl --fail --location --silent --show-error --max-time 120 https://tmpfiles.org/wNAcxNH4YzFZ/wktv-dev.apk -o wktv-dev.apk
-          file wktv-dev.apk
-          python -c "from pathlib import Path; import re; b=Path('wktv-dev.apk').read_bytes(); s=b.decode('utf-8', errors='replace') if not b.startswith(b'PK') else ''; print(s[:24000])"
-          echo "9fe1518a327012873d13be60e0e533d8924a5b458518c755b62c8527a185cdbc  wktv-dev.apk" | sha256sum -c -
-          unzip -t wktv-dev.apk > /dev/null
+          import hashlib, urllib.request, urllib.parse, zipfile
+          from html.parser import HTMLParser
+          class DownloadLink(HTMLParser):
+              url = None
+              def handle_starttag(self, tag, attributes):
+                  attrs = dict(attributes)
+                  if tag == "a" and attrs.get("class") == "download":
+                      self.url = attrs.get("href")
+          page = urllib.request.urlopen("https://tmpfiles.org/wNAcxNH4YzFZ/wktv-dev.apk", timeout=30).read().decode()
+          parser = DownloadLink()
+          parser.feed(page)
+          assert parser.url, "Download link missing"
+          target = urllib.parse.urlparse(parser.url)
+          assert target.scheme == "https" and target.hostname == "tmpfiles.org"
+          urllib.request.urlretrieve(parser.url, "wktv-dev.apk")
+          with open("wktv-dev.apk", "rb") as apk:
+              assert hashlib.file_digest(apk, "sha256").hexdigest() == "9fe1518a327012873d13be60e0e533d8924a5b458518c755b62c8527a185cdbc"
+          with zipfile.ZipFile("wktv-dev.apk") as apk:
+              assert apk.testzip() is None
+          print("APK_CHECKSUM_VERIFIED")
       - name: Publish development APK
         env:
           GH_TOKEN: ${{ github.token }}
