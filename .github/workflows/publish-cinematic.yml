@@ -1,0 +1,90 @@
+name: Publish verified WKTV Dev 0.5.2
+on:
+  push:
+    paths: [".github/workflows/publish-cinematic.yml"]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruct and verify exact approved APK
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib
+          from pathlib import Path
+          parts=sorted(Path("staging/playback-0.5.2").glob("part-*.b64"))
+          assert len(parts)==32
+          encoded="".join(p.read_text().strip() for p in parts)
+          raw=base64.b64decode(encoded,validate=True)
+          assert len(raw)==16358815
+          digest=hashlib.sha256(raw).hexdigest()
+          assert digest=="f37c5dceeee4b1b536c66ac6be873369bc67596ec59b70a297a2c956618af473"
+          Path("wktv-dev-0.5.2.apk").write_bytes(raw)
+          Path("SHA256SUMS").write_text(digest+"  wktv-dev-0.5.2.apk\n")
+          print("VERIFIED_APK_SHA256="+digest)
+          PY
+      - name: Verify APK signature and isolated development identity
+        run: |
+          tools_root="${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools"
+          signer="$(find "$tools_root" -name apksigner | sort -V | tail -n 1)"
+          aapt="$(find "$tools_root" -name aapt | sort -V | tail -n 1)"
+          test -n "$signer"
+          test -n "$aapt"
+          "$signer" verify --print-certs wktv-dev-0.5.2.apk
+          "$aapt" dump badging wktv-dev-0.5.2.apk > badging.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          text=Path("badging.txt").read_text()
+          assert "name='live.wktv.player.debug'" in text
+          assert "versionName='0.5.2-dev'" in text
+          assert "versionCode='8'" in text
+          print("Verified WKTV Dev 0.5.2 / code 8 / separate debug package")
+          PY
+      - name: Publish new development release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > release-notes.md <<'NOTES'
+          Diagnostic build to identify why channels fail on ONN. This is not a confirmed playback fix.
+          
+          Displays the Media3 Support code, HTTP status when available, and a safely extracted blocked media hostname. Raw stream URLs, credentials and exception messages are not displayed.
+          Playback transport, TLS verification, decoders and appearance are unchanged.
+          
+          Verified source: a3c1d1f6a1f61cef1b6104a22cf495ccfb6bed08
+          Build, unit tests, lint and APK packaging passed: https://github.com/wirelesskinect/wktv-player-app/actions/runs/52165354810
+          TV emulator checks passed: https://github.com/wirelesskinect/wktv-player-app/actions/runs/52165354852
+          Four new diagnostic formatting and privacy tests passed. Emulator checks do not establish real-account playback.
+          
+          Fully exit TiviMate, open one WKTV Dev channel and share the Support code or a photo of the error. Physical ONN playback remains unverified.
+          Installs as WKTV Dev (live.wktv.player.debug), minimum Android 8.0/API 26.
+          
+          Development signing is not yet stable. If an earlier WKTV Dev rejects an update, removing that development app removes its saved account/lists. Do not remove the production WKTV app or TiviMate. Downloader code 9374720 points to the initial release.
+          NOTES
+          gh release create dev-0.5.2 wktv-dev-0.5.2.apk SHA256SUMS --target "$GITHUB_SHA" --title "WKTV Dev 0.5.2 - ONN playback diagnostics" --notes-file release-notes.md --prerelease
+      - name: Verify public download bytes
+        run: |
+          python3 - <<'PY'
+          import hashlib, urllib.request, time
+          url="https://github.com/wirelesskinect/wktv-dev-downloads/releases/download/dev-0.5.2/wktv-dev-0.5.2.apk"
+          for attempt in range(6):
+              try:
+                  with urllib.request.urlopen(url,timeout=60) as response:
+                      raw=response.read()
+                  assert len(raw)==16358815
+                  assert hashlib.sha256(raw).hexdigest()=="f37c5dceeee4b1b536c66ac6be873369bc67596ec59b70a297a2c956618af473"
+                  print("VERIFIED_PUBLIC_APK_URL="+url)
+                  break
+              except Exception:
+                  if attempt==5: raise
+                  time.sleep(3)
+          PY
+      - name: Remove one-time staging files from distribution branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -r -- staging/playback-0.5.2 .github/workflows/publish-cinematic.yml
+          git commit -m "Remove one-time 0.5.2 APK staging after verified release"
+          git push origin HEAD:distribute/playback-0.5.2
