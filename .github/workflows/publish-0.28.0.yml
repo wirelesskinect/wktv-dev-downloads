@@ -1,0 +1,130 @@
+name: Publish verified WKTV Dev 0.28.0
+on:
+  push:
+    paths: [".github/workflows/publish-0.28.0.yml"]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruct and verify exact approved APK
+        run: |
+          cp staging/wktv-dev-0.28.0.apk wktv-dev-0.28.0.apk
+          echo "38aa29a8b3febba27fac355660c78b82c2218b2a8a3cec262abe51d94a76ef81  wktv-dev-0.28.0.apk" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Verify APK signature and isolated development identity
+        run: |
+          tools_root="${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools"
+          signer="$(find "$tools_root" -name apksigner | sort -V | tail -n 1)"
+          aapt="$(find "$tools_root" -name aapt | sort -V | tail -n 1)"
+          test -n "$signer"
+          test -n "$aapt"
+          "$signer" verify --print-certs wktv-dev-0.28.0.apk
+          "$signer" verify --print-certs wktv-dev-0.28.0.apk | grep -q "certificate SHA-256 digest: 0789368393673d18fb63e2be1462bc8d894c8174bc56d4477062de16a8de7f7e"
+          "$aapt" dump badging wktv-dev-0.28.0.apk > badging.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          text=Path("badging.txt").read_text()
+          assert "name='live.wktv.player.debug'" in text
+          assert "versionName='0.28.0-dev'" in text
+          assert "versionCode='34'" in text
+          print("Verified WKTV Dev 0.28.0 / code 34 / separate debug package")
+          PY
+      - name: Publish new development release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > release-notes.md <<'NOTES'
+          The phone sign-in code is larger and can fill the screen, so it is easier to scan from the sofa. New: use your own VPN with a WireGuard file, bring playlists, favorites and history over from a TiviMate backup, and copies and backups that also keep each viewer's place in movies and series, saved titles, reminders, teams and favorite genres.
+
+          Runtime source: 0fe8825d454881d396b273a44cf39a18da6f8054
+          Build, unit tests, lint and APK packaging passed: https://github.com/wirelesskinect/wktv-player-app/actions/runs/52383821671
+          All emulator tests passed with sample data: https://github.com/wirelesskinect/wktv-player-app/actions/runs/52383825115
+
+          Not yet tried on a real ONN, with a real phone camera, or with a real account.
+          Installs as WKTV Dev (live.wktv.player.debug), minimum Android 8.0/API 26.
+
+          Installs over 0.24.0 and 0.25.0. Remove a WKTV Dev older than 0.24.0 first: it has another signing key. That deletes its saved account and lists. Do not remove the production WKTV app or TiviMate.
+          Downloader code 9374720 is updated by this publication after checksum verification. Prior installer bytes are retained as a renamed asset.
+          NOTES
+          gh release create dev-0.28.0 wktv-dev-0.28.0.apk SHA256SUMS --target "$GITHUB_SHA" --title "WKTV Dev 0.28.0 - Easier phone sign-in, VPN option and TiviMate import" --notes-file release-notes.md --prerelease
+      - name: Verify public download bytes
+        run: |
+          python3 - <<'PY'
+          import hashlib, urllib.request, time
+          url="https://github.com/wirelesskinect/wktv-dev-downloads/releases/download/dev-0.28.0/wktv-dev-0.28.0.apk"
+          for attempt in range(6):
+              try:
+                  with urllib.request.urlopen(url,timeout=60) as response:
+                      raw=response.read()
+                  assert len(raw)==23473272
+                  assert hashlib.sha256(raw).hexdigest()=="38aa29a8b3febba27fac355660c78b82c2218b2a8a3cec262abe51d94a76ef81"
+                  print("VERIFIED_PUBLIC_APK_URL="+url)
+                  break
+              except Exception:
+                  if attempt==5: raise
+                  time.sleep(3)
+          PY
+      - name: Update and verify existing Downloader installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, html, json, shutil, subprocess, time, urllib.request
+          from urllib.parse import unquote
+          expected="38aa29a8b3febba27fac355660c78b82c2218b2a8a3cec262abe51d94a76ef81"
+          root="repos/wirelesskinect/wktv-dev-downloads"
+          def api(path,*args):
+              return json.loads(subprocess.check_output(["gh","api",path,*args]))
+          release=api(root+"/releases/tags/dev-20261227")
+          asset=next((a for a in release["assets"] if a["name"]=="wktv-dev.apk"),None)
+          url="https://github.com/wirelesskinect/wktv-dev-downloads/releases/download/dev-20261227/wktv-dev.apk"
+          def retrieve(address):
+              request=urllib.request.Request(address,headers={"Cache-Control":"no-cache","User-Agent":"WKTV-release-verification"})
+              with urllib.request.urlopen(request,timeout=60) as response:
+                  return response.read()
+          current=retrieve(url) if asset else None
+          if current is None or hashlib.sha256(current).hexdigest()!=expected:
+              renamed=False
+              if asset:
+                  archive="wktv-dev-previous-"+str(asset["id"])+".apk"
+                  api(root+"/releases/assets/"+str(asset["id"]),"-X","PATCH","-f","name="+archive)
+                  print("Archived previous installer as "+archive)
+                  renamed=True
+              try:
+                  shutil.copyfile("wktv-dev-0.28.0.apk","wktv-dev.apk")
+                  subprocess.check_call(["gh","release","upload","dev-20261227","wktv-dev.apk","--repo","wirelesskinect/wktv-dev-downloads"])
+              except Exception:
+                  if renamed:
+                      api(root+"/releases/assets/"+str(asset["id"]),"-X","PATCH","-f","name=wktv-dev.apk")
+                  raise
+          for attempt in range(20):
+              try:
+                  assert hashlib.sha256(retrieve(url)).hexdigest()==expected
+                  print("VERIFIED_STABLE_INSTALLER_URL="+url)
+                  break
+              except Exception:
+                  if attempt==19: raise
+                  time.sleep(3)
+          notice=chr(10).join(["Current Downloader installer: WKTV Dev 0.28.0/code 34.", "", "Downloader code: 9374720. The wktv-dev.apk asset is a current-installer alias. Prior installer bytes are preserved as a renamed asset.", "", "SHA-256: "+expected, "Verified runtime source: 0fe8825d454881d396b273a44cf39a18da6f8054", "Easier phone sign-in, VPN option and TiviMate import; physical ONN verification remains pending.", "", "Historical initial release notes:", ""])
+          if "0fe8825d454881d396b273a44cf39a18da6f8054" not in (release.get("body") or ""):
+              api(root+"/releases/"+str(release["id"]),"-X","PATCH","-f","name=WKTV Dev current Downloader installer","-f","body="+notice+(release.get("body") or "").split("Historical initial release notes:"+chr(10))[-1])
+          short=retrieve("https://aftv.news/9374720")
+          if hashlib.sha256(short).hexdigest()==expected:
+              matched=True
+          else:
+              page=unquote(html.unescape(short.decode("utf-8",errors="replace"))).replace(chr(92)+"/","/")
+              matched=url in page
+          assert matched, "Existing short-code destination could not be verified"
+          print("VERIFIED_DOWNLOADER_CODE=9374720; VERSION=0.28.0")
+          PY
+      - name: Remove one-time staging files from distribution branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -r -- staging .github/workflows/publish-0.28.0.yml
+          git commit -m "Remove one-time 0.28.0 APK staging after verified release"
+          git push origin HEAD:distribute/wktv-0.28.0
