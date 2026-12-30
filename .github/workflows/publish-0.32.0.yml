@@ -52,7 +52,7 @@ jobs:
           Installs over 0.24.0 and later. Remove a WKTV Dev older than 0.24.0 first: it has another signing key. That deletes its saved account and lists. Do not remove the production WKTV app or TiviMate.
           Downloader code 9374720 is updated by this publication after checksum verification. Prior installer bytes are retained as a renamed asset.
           NOTES
-          gh release create dev-0.32.0 wktv-dev-0.32.0.apk SHA256SUMS --target "$GITHUB_SHA" --title "WKTV 0.32.0 - The app is called WKTV" --notes-file release-notes.md --prerelease
+          gh release view dev-0.32.0 --repo wirelesskinect/wktv-dev-downloads >/dev/null 2>&1 || gh release create dev-0.32.0 wktv-dev-0.32.0.apk SHA256SUMS --target "$GITHUB_SHA" --title "WKTV 0.32.0 - The app is called WKTV" --notes-file release-notes.md --prerelease
       - name: Verify public download bytes
         run: |
           python3 - <<'PY'
@@ -106,14 +106,14 @@ jobs:
               except Exception:
                   if asset: rename(asset["id"],"wktv-dev.apk")
                   raise
-          for attempt in range(20):
+          for attempt in range(40):
               try:
                   assert hashlib.sha256(retrieve(url)).hexdigest()==expected
                   print("VERIFIED_STABLE_INSTALLER_URL="+url)
                   break
               except Exception:
-                  if attempt==19: raise
-                  time.sleep(3)
+                  if attempt==39: raise
+                  time.sleep(5)
           notice=chr(10).join(["Current Downloader installer: WKTV 0.32.0/code 38.", "", "Downloader code: 9374720. The wktv-dev.apk asset is a current-installer alias. Prior installer bytes are preserved as a renamed asset.", "", "SHA-256: "+expected, "Verified runtime source: cc3c83b17d8fbc5cc1ec0b02170102e336d5d758", "The app is called WKTV; physical ONN verification remains pending.", "", "Historical initial release notes:", ""])
           if "cc3c83b17d8fbc5cc1ec0b02170102e336d5d758" not in (release.get("body") or ""):
               api(root+"/releases/"+str(release["id"]),"-X","PATCH","-f","name=WKTV Dev current Downloader installer","-f","body="+notice+(release.get("body") or "").split("Historical initial release notes:"+chr(10))[-1])
